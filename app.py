@@ -1,4 +1,4 @@
-import os,json,math,urllib.request,datetime,time
+import os,json,math,urllib.request,datetime,time,pathlib
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from functools import lru_cache
 LEAGUES=['PL','PD','BL1','SA','FL1','CL']
@@ -62,7 +62,30 @@ def data(hour):
             g=groups.setdefault(row['market'],dict(total=0,wins=0))
             g['total']+=1;g['wins']+=int(row['won'])
         performance[str(days)]=groups
-    return {'simulation':performance,'upcoming':upcoming,'history':[dict(name=m['homeTeam']['name']+' – '+m['awayTeam']['name'],date=m['utcDate'],score=m['score']['fullTime']) for m in done if m['utcDate'][:10]>=str(today-datetime.timedelta(days=30))],'source':'football-data.org'}
+    actual={}
+    results={(m['homeTeam']['name']+' – '+m['awayTeam']['name'],m['utcDate']):m['score']['fullTime'] for m in done}
+    seen=set(); evaluated=[]
+    for path in sorted(pathlib.Path('archives').glob('*.json')):
+        try:
+            archive=json.loads(path.read_text()); recorded=datetime.datetime.fromisoformat(archive['recorded_at'])
+            for m in archive['upcoming']:
+                kickoff=datetime.datetime.fromisoformat(m['date'].replace('Z','+00:00'))
+                if recorded>=kickoff:continue
+                score=results.get((m['name'],m['date']))
+                if not score or score['home'] is None or score['away'] is None:continue
+                for market,picks in m['pred'].items():
+                    for n,p in (picks[:1] if market=='Scores exacts' else picks):
+                        key=(m['name'],m['date'],market,n)
+                        if key in seen or (market!='Scores exacts' and p<.7):continue
+                        seen.add(key);evaluated.append((kickoff,market,won(n,score['home'],score['away'])))
+        except (ValueError,KeyError,TypeError,OSError):continue
+    for days in (7,30):
+        groups={}
+        for kickoff,market,success in evaluated:
+            if kickoff<now-datetime.timedelta(days=days):continue
+            g=groups.setdefault(market,dict(total=0,wins=0));g['total']+=1;g['wins']+=int(success)
+        actual[str(days)]=groups
+    return {'actual':actual,'simulation':performance,'upcoming':upcoming,'history':[dict(name=m['homeTeam']['name']+' – '+m['awayTeam']['name'],date=m['utcDate'],score=m['score']['fullTime']) for m in done if m['utcDate'][:10]>=str(today-datetime.timedelta(days=30))],'source':'football-data.org'}
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/api':
