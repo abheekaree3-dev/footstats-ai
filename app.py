@@ -91,9 +91,29 @@ def data(hour):
             g=groups.setdefault(market,dict(total=0,wins=0));g['total']+=1;g['wins']+=int(success)
         actual[str(days)]=groups
     return {'actual':actual,'simulation':performance,'upcoming':upcoming,'history':[dict(name=m['homeTeam']['name']+' – '+m['awayTeam']['name'],date=m['utcDate'],score=m['score']['fullTime']) for m in done if m['utcDate'][:10]>=str(today-datetime.timedelta(days=30))],'source':'football-data.org'}
+@lru_cache(maxsize=2)
+def scorer_data(day):
+    matches=data(int(time.time()//3600))['upcoming']
+    out=[]
+    for code in LEAGUES:
+        try:
+            rows=api(f'competitions/{code}/scorers?limit=20').get('scorers',[])
+            for row in rows:
+                team=row.get('team',{}); player=row.get('player',{})
+                for m in matches:
+                    if team.get('name') in m['name'].split(' – '):
+                        out.append(dict(match=m['name'],date=m['date'],player=player.get('name'),team=team.get('name'),goals=row.get('goals'),played=row.get('playedMatches')))
+        except Exception as e:
+            print('Scorers unavailable:',code,getattr(e,'code',''),flush=True)
+        time.sleep(6.2)
+    return out
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path=='/api':
+        if self.path=='/scorers':
+            try:body=json.dumps({'scorers':scorer_data(int(time.time()//86400))}).encode();status=200
+            except Exception:body=b'{"error":"Statistiques indisponibles"}';status=503
+            typ='application/json'
+        elif self.path=='/api':
             try: body=json.dumps(data(int(time.time()//3600))).encode(); status=200
             except Exception as e:
                 print('Data error:',type(e).__name__,getattr(e,'code',''),flush=True)
