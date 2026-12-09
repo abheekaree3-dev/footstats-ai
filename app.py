@@ -77,7 +77,7 @@ def data(hour):
         performance[str(days)]=groups
     actual={}
     results={(m['homeTeam']['name']+' – '+m['awayTeam']['name'],m['utcDate']):m['score']['fullTime'] for m in done}
-    seen=set(); evaluated=[]
+    seen=set(); evaluated=[]; history=[]
     for path in sorted(pathlib.Path('archives').glob('*.json')):
         try:
             archive=json.loads(path.read_text()); recorded=datetime.datetime.fromisoformat(archive['recorded_at'])
@@ -85,12 +85,15 @@ def data(hour):
                 kickoff=datetime.datetime.fromisoformat(m['date'].replace('Z','+00:00'))
                 if recorded>=kickoff:continue
                 score=results.get((m['name'],m['date']))
-                if not score or score['home'] is None or score['away'] is None:continue
+                finished=bool(score and score['home'] is not None and score['away'] is not None)
                 for market,picks in m['pred'].items():
                     for n,p in (picks[:1] if market=='Scores exacts' else picks):
                         key=(m['name'],m['date'],market,n)
                         if key in seen or (market!='Scores exacts' and p<.7):continue
-                        seen.add(key);evaluated.append((kickoff,market,won(n,score['home'],score['away'])))
+                        seen.add(key)
+                        success=won(n,score['home'],score['away']) if finished else None
+                        history.append(dict(name=m['name'],date=m['date'],recorded_at=archive['recorded_at'],market=market,pick=n,prob=p,score=score if finished else None,won=success))
+                        if finished:evaluated.append((kickoff,market,success))
         except (ValueError,KeyError,TypeError,OSError):continue
     for days in (7,30):
         groups={}
@@ -98,7 +101,7 @@ def data(hour):
             if kickoff<now-datetime.timedelta(days=days):continue
             g=groups.setdefault(market,dict(total=0,wins=0));g['total']+=1;g['wins']+=int(success)
         actual[str(days)]=groups
-    return {'actual':actual,'simulation':performance,'upcoming':upcoming,'history':[dict(name=m['homeTeam']['name']+' – '+m['awayTeam']['name'],date=m['utcDate'],score=m['score']['fullTime']) for m in done if m['utcDate'][:10]>=str(today-datetime.timedelta(days=30))],'source':'football-data.org'}
+    return {'actual':actual,'simulation':performance,'upcoming':upcoming,'history':sorted(history,key=lambda m:m['date'],reverse=True),'source':'football-data.org'}
 @lru_cache(maxsize=2)
 def scorer_data(day):
     matches=cached_data()['upcoming']
