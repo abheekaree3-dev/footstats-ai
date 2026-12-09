@@ -36,6 +36,7 @@ class Handler(BaseHTTPRequestHandler):
             try: body=json.dumps(data(int(time.time()//3600))).encode(); status=200
             except Exception as e:body=json.dumps({'error':'Données indisponibles : vérifier la clé API, le quota et la couverture.'}).encode();status=503
             typ='application/json'
+        elif self.path=='/background.png':body=open('background.png','rb').read();status=200;typ='image/png'
         elif self.path=='/health':body=b'OK';status=200;typ='text/plain'
         else:body=open('index.html','rb').read();status=200;typ='text/html; charset=utf-8'
         self.send_response(status);self.send_header('Content-Type',typ);self.end_headers();self.wfile.write(body)
