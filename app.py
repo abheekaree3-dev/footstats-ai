@@ -1,8 +1,16 @@
-import os,json,math,urllib.request,datetime,time,pathlib
+import os,json,math,urllib.request,urllib.error,datetime,time,pathlib,threading
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from functools import lru_cache
 LEAGUES=['PL','PD','BL1','SA','FL1','CL']
+api_lock=threading.Lock()
+last_request=0.0
 def api(path):
+    global last_request
+    with api_lock:
+        time.sleep(max(0,7-(time.monotonic()-last_request)))
+        last_request=time.monotonic()
+        return api_request(path)
+def api_request(path):
     req=urllib.request.Request('https://api.football-data.org/v4/'+path,headers={'X-Auth-Token':os.environ.get('FOOTBALL_DATA_TOKEN','')})
     with urllib.request.urlopen(req,timeout=20) as r:return json.load(r)
 def poisson(x,k):return math.exp(-x)*x**k/math.factorial(k)
@@ -93,7 +101,7 @@ def data(hour):
     return {'actual':actual,'simulation':performance,'upcoming':upcoming,'history':[dict(name=m['homeTeam']['name']+' – '+m['awayTeam']['name'],date=m['utcDate'],score=m['score']['fullTime']) for m in done if m['utcDate'][:10]>=str(today-datetime.timedelta(days=30))],'source':'football-data.org'}
 @lru_cache(maxsize=2)
 def scorer_data(day):
-    matches=data(int(time.time()//3600))['upcoming']
+    matches=cached_data()['upcoming']
     out=[]
     for code in LEAGUES:
         try:
@@ -105,16 +113,22 @@ def scorer_data(day):
                         out.append(dict(match=m['name'],date=m['date'],player=player.get('name'),team=team.get('name'),goals=row.get('goals'),played=row.get('playedMatches')))
         except Exception as e:
             print('Scorers unavailable:',code,getattr(e,'code',''),flush=True)
-        time.sleep(6.2)
+    if not out:raise RuntimeError('No scorer data available; retry later')
     return out
+data_lock=threading.Lock()
+scorer_lock=threading.Lock()
+def cached_data():
+    with data_lock:return data(int(time.time()//3600))
+def cached_scorers():
+    with scorer_lock:return scorer_data(int(time.time()//86400))
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/scorers':
-            try:body=json.dumps({'scorers':scorer_data(int(time.time()//86400))}).encode();status=200
+            try:body=json.dumps({'scorers':cached_scorers()}).encode();status=200
             except Exception:body=b'{"error":"Statistiques indisponibles"}';status=503
             typ='application/json'
         elif self.path=='/api':
-            try: body=json.dumps(data(int(time.time()//3600))).encode(); status=200
+            try: body=json.dumps(cached_data()).encode(); status=200
             except Exception as e:
                 print('Data error:',type(e).__name__,getattr(e,'code',''),flush=True)
                 body=json.dumps({'error':'Données indisponibles : vérifier la clé API, le quota et la couverture.'}).encode();status=503
