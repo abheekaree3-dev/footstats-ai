@@ -12,7 +12,12 @@ def model(h,a):
 @lru_cache(maxsize=2)
 def data(hour):
     today=datetime.datetime.now(datetime.timezone.utc).date()
-    matches=api(f'matches?dateFrom={today-datetime.timedelta(days=60)}&dateTo={today+datetime.timedelta(days=7)}')['matches']
+    matches=[]
+    start=today-datetime.timedelta(days=60)
+    while start<=today+datetime.timedelta(days=7):
+        end=min(start+datetime.timedelta(days=9),today+datetime.timedelta(days=7))
+        matches.extend(api(f'matches?dateFrom={start}&dateTo={end}')['matches'])
+        start=end+datetime.timedelta(days=1)
     done=sorted([m for m in matches if m['status']=='FINISHED'],key=lambda m:m['utcDate'])
     def form(team,before):
         rows=[m for m in done if m['utcDate']<before and team in (m['homeTeam']['id'],m['awayTeam']['id'])][-5:]
@@ -90,7 +95,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/api':
             try: body=json.dumps(data(int(time.time()//3600))).encode(); status=200
-            except Exception as e:body=json.dumps({'error':'Données indisponibles : vérifier la clé API, le quota et la couverture.'}).encode();status=503
+            except Exception as e:
+                print('Data error:',type(e).__name__,getattr(e,'code',''),flush=True)
+                body=json.dumps({'error':'Données indisponibles : vérifier la clé API, le quota et la couverture.'}).encode();status=503
             typ='application/json'
         elif self.path=='/background.png':body=open('background.png','rb').read();status=200;typ='image/png'
         elif self.path=='/health':body=b'OK';status=200;typ='text/plain'
