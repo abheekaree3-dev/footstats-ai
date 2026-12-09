@@ -58,7 +58,7 @@ def data(hour):
                 for n,p in (picks[:1] if market=='Scores exacts' else picks):
                     if market=='Scores exacts' or p>=.7:simulated.append(dict(date=m['utcDate'],market=market,won=won(n,i,j),prob=p))
             continue
-        upcoming.append(dict(name=m['homeTeam']['name']+' – '+m['awayTeam']['name'],date=m['utcDate'],form=[h,a],pred=model(x,y)))
+        upcoming.append(dict(name=m['homeTeam']['name']+' – '+m['awayTeam']['name'],date=m['utcDate'],crests=[m['homeTeam'].get('crest'),m['awayTeam'].get('crest')],form=[h,a],pred=model(x,y)))
     performance={}
     for days in (7,30):
         groups={}
