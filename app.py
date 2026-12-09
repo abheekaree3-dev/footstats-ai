@@ -32,16 +32,37 @@ def data(hour):
         overall=[(sum(w*r[k] for w,r in zip(weights,rows))+3*1.35)/(sum(weights)+3) for k in (0,1)]
         return [(sum(r[k] for r in scores)+4*overall[k])/(len(scores)+4) for k in (0,1)]
     upcoming=[]
+    simulated=[]
+    now=datetime.datetime.now(datetime.timezone.utc)
+    def won(n,i,j):
+        return {'1':i>j,'X':i==j,'2':i<j,'1X':i>=j,'X2':i<=j,'12':i!=j,'Plus 2.5':i+j>=3,'Moins 2.5':i+j<=2,'BTTS Oui':i>0 and j>0,'BTTS Non':i==0 or j==0}.get(n,n==f'{i}-{j}')
     for m in matches:
-        if m['status'] not in ('TIMED','SCHEDULED') or m['utcDate']<=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'):continue
-        h=form(m['homeTeam']['id'],m['utcDate']);a=form(m['awayTeam']['id'],m['utcDate'])
+        historical=m['status']=='FINISHED' and m['utcDate'][:10]>=str(today-datetime.timedelta(days=30))
+        if not historical and (m['status'] not in ('TIMED','SCHEDULED') or m['utcDate']<=now.strftime('%Y-%m-%dT%H:%M:%SZ')):continue
+        cutoff=(datetime.datetime.fromisoformat(m['utcDate'].replace('Z','+00:00'))-datetime.timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M:%SZ') if historical else now.strftime('%Y-%m-%dT%H:%M:%SZ')
+        h=form(m['homeTeam']['id'],cutoff);a=form(m['awayTeam']['id'],cutoff)
         if len(h)<5 or len(a)<5:continue
-        hf,hc=rates(m['homeTeam']['id'],m['utcDate'],True)
-        af,ac=rates(m['awayTeam']['id'],m['utcDate'],False)
+        hf,hc=rates(m['homeTeam']['id'],cutoff,True)
+        af,ac=rates(m['awayTeam']['id'],cutoff,False)
         x=max(.15,min(4.5,(hf+ac)/2))
         y=max(.15,min(4.5,(af+hc)/2))
+        if historical:
+            score=m['score']['fullTime'];i,j=score['home'],score['away']
+            if i is None or j is None:continue
+            for market,picks in model(x,y).items():
+                for n,p in (picks[:1] if market=='Scores exacts' else picks):
+                    if market=='Scores exacts' or p>=.7:simulated.append(dict(date=m['utcDate'],market=market,won=won(n,i,j),prob=p))
+            continue
         upcoming.append(dict(name=m['homeTeam']['name']+' – '+m['awayTeam']['name'],date=m['utcDate'],form=[h,a],pred=model(x,y)))
-    return {'upcoming':upcoming,'history':[dict(name=m['homeTeam']['name']+' – '+m['awayTeam']['name'],date=m['utcDate'],score=m['score']['fullTime']) for m in done if m['utcDate'][:10]>=str(today-datetime.timedelta(days=30))],'source':'football-data.org'}
+    performance={}
+    for days in (7,30):
+        groups={}
+        for row in simulated:
+            if row['date'][:10]<str(today-datetime.timedelta(days=days)):continue
+            g=groups.setdefault(row['market'],dict(total=0,wins=0))
+            g['total']+=1;g['wins']+=int(row['won'])
+        performance[str(days)]=groups
+    return {'simulation':performance,'upcoming':upcoming,'history':[dict(name=m['homeTeam']['name']+' – '+m['awayTeam']['name'],date=m['utcDate'],score=m['score']['fullTime']) for m in done if m['utcDate'][:10]>=str(today-datetime.timedelta(days=30))],'source':'football-data.org'}
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/api':
