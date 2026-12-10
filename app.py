@@ -22,10 +22,12 @@ def data(hour):
     today=datetime.datetime.now(datetime.timezone.utc).date()
     matches=[]
     start=today-datetime.timedelta(days=60)
-    while start<=today+datetime.timedelta(days=7):
-        end=min(start+datetime.timedelta(days=9),today+datetime.timedelta(days=7))
+    # Football-Data v4 includes dateFrom but excludes dateTo.
+    stop=today+datetime.timedelta(days=8)
+    while start<stop:
+        end=min(start+datetime.timedelta(days=10),stop)
         matches.extend(api(f'matches?dateFrom={start}&dateTo={end}')['matches'])
-        start=end+datetime.timedelta(days=1)
+        start=end
     done=sorted([m for m in matches if m['status']=='FINISHED'],key=lambda m:m['utcDate'])
     def form(team,before):
         rows=[m for m in done if m['utcDate']<before and team in (m['homeTeam']['id'],m['awayTeam']['id'])][-5:]
