@@ -3,6 +3,12 @@ on:
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/archive.yml']
+concurrency:
+  group: footstats-archive
+  cancel-in-progress: false
 permissions:
   contents: write
 jobs:
@@ -26,11 +32,28 @@ jobs:
           p=pathlib.Path('archives');p.mkdir(exist_ok=True)
           (p/(now.strftime('%Y-%m-%dT%H%M%SZ')+'.json')).write_text(json.dumps({'recorded_at':now.isoformat(),'source':data.get('source'),'upcoming':rows},ensure_ascii=False))
           PY
+      - name: Build rolling archive for Render
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          files=sorted(pathlib.Path('archives').glob('*.json'))[-160:]
+          snapshots=[]
+          for path in files:
+              a=json.loads(path.read_text())
+              rows=[{k:m[k] for k in ('date','name','pred')} for m in a['upcoming']]
+              snapshots.append({'filename':path.name,'archive':{'recorded_at':a['recorded_at'],'upcoming':rows}})
+          while snapshots:
+              body=json.dumps({'format':1,'snapshots':snapshots},ensure_ascii=False,separators=(',',':')).encode()
+              if len(body)<=12_000_000:break
+              snapshots.pop(0)
+          if not snapshots:raise ValueError('No valid archive feed')
+          pathlib.Path('archives-feed.json').write_bytes(body)
+          PY
       - name: Save archive
         run: |
           git config user.name "footstats-archive"
           git config user.email "footstats-archive@users.noreply.github.com"
-          git add archives/
+          git add archives/ archives-feed.json
           git commit -m "Archive published predictions [skip render]"
           git pull --rebase
           git push
