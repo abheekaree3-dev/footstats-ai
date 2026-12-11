@@ -13,6 +13,41 @@ def api(path):
 def api_request(path):
     req=urllib.request.Request('https://api.football-data.org/v4/'+path,headers={'X-Auth-Token':os.environ.get('FOOTBALL_DATA_TOKEN','')})
     with urllib.request.urlopen(req,timeout=20) as r:return json.load(r)
+
+ARCHIVE_FEED='https://raw.githubusercontent.com/abheekaree3-dev/footstats-ai/main/archives-feed.json'
+ARCHIVE_LIMIT=12_000_000
+archive_state={'last_try':float('-inf'),'entries':[]}
+
+def rolling_archives():
+    t=time.monotonic()
+    if t-archive_state['last_try']<900:return archive_state['entries']
+    archive_state['last_try']=t
+    try:
+        req=urllib.request.Request(ARCHIVE_FEED,headers={'Accept':'application/json'})
+        with urllib.request.urlopen(req,timeout=5) as r:body=r.read(ARCHIVE_LIMIT+1)
+        if len(body)>ARCHIVE_LIMIT:raise ValueError('archive limit')
+        feed=json.loads(body)
+        if feed.get('format')!=1 or not 1<=len(feed['snapshots'])<=160:raise ValueError('archive format')
+        entries=[]
+        for item in feed['snapshots']:
+            archive=item['archive'];name=item['filename']
+            if pathlib.Path(name).name!=name or name!=datetime.datetime.fromisoformat(archive['recorded_at']).astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H%M%SZ')+'.json':raise ValueError('archive timestamp')
+            if not isinstance(archive['upcoming'],list):raise ValueError('archive rows')
+            entries.append((name,archive))
+        if len({name for name,_ in entries})!=len(entries):raise ValueError('duplicate files')
+        if archive_state['entries'] and max(name for name,_ in entries)<max(name for name,_ in archive_state['entries']):raise ValueError('stale feed')
+        archive_state['entries']=entries
+    except (OSError,ValueError,TypeError,KeyError,AttributeError) as e:
+        print('Archive feed unavailable:',type(e).__name__,flush=True)
+    return archive_state['entries']
+
+def available_archives():
+    combined=dict(rolling_archives())
+    for path in pathlib.Path('archives').glob('*.json'):
+        try:combined[path.name]=json.loads(path.read_text())
+        except (OSError,ValueError):continue
+    return sorted(combined.items())
+
 def poisson(x,k):return math.exp(-x)*x**k/math.factorial(k)
 def model(h,a):
     cells=[(i,j,poisson(h,i)*poisson(a,j)) for i in range(16) for j in range(16)]
@@ -80,9 +115,11 @@ def data(hour):
     actual={}
     results={(m['homeTeam']['name']+' – '+m['awayTeam']['name'],m['utcDate']):m['score']['fullTime'] for m in done}
     seen=set(); evaluated=[]; history=[]
-    for path in sorted(pathlib.Path('archives').glob('*.json')):
+    snapshots=available_archives()
+    for _,archive in snapshots:
         try:
-            archive=json.loads(path.read_text()); recorded=datetime.datetime.fromisoformat(archive['recorded_at'])
+            recorded=datetime.datetime.fromisoformat(archive['recorded_at'])
+            if recorded.tzinfo is None or recorded>now:continue
             for m in archive['upcoming']:
                 kickoff=datetime.datetime.fromisoformat(m['date'].replace('Z','+00:00'))
                 if recorded>=kickoff:continue
@@ -103,7 +140,7 @@ def data(hour):
             if kickoff<now-datetime.timedelta(days=days):continue
             g=groups.setdefault(market,dict(total=0,wins=0));g['total']+=1;g['wins']+=int(success)
         actual[str(days)]=groups
-    return {'actual':actual,'simulation':performance,'upcoming':upcoming,'history':sorted(history,key=lambda m:m['date'],reverse=True),'source':'football-data.org'}
+    return {'actual':actual,'simulation':performance,'upcoming':upcoming,'history':sorted(history,key=lambda m:m['date'],reverse=True),'source':'football-data.org','archive_latest':max((item.get('recorded_at','') for _,item in snapshots if isinstance(item,dict)),default='')}
 @lru_cache(maxsize=2)
 def scorer_data(day):
     matches=cached_data()['upcoming']
