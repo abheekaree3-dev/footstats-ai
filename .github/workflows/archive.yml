@@ -31,6 +31,8 @@ jobs:
               rows.append(m)
           p=pathlib.Path('archives');p.mkdir(exist_ok=True)
           (p/(now.strftime('%Y-%m-%dT%H%M%SZ')+'.json')).write_text(json.dumps({'recorded_at':now.isoformat(),'source':data.get('source'),'upcoming':rows},ensure_ascii=False))
+          latest={'recorded_at':now.isoformat(),'source':data.get('source'),'upcoming':rows}
+          pathlib.Path('latest-predictions.json').write_text(json.dumps(latest,ensure_ascii=False))
           PY
       - name: Build rolling archive for Render
         run: |
@@ -53,7 +55,7 @@ jobs:
         run: |
           git config user.name "footstats-archive"
           git config user.email "footstats-archive@users.noreply.github.com"
-          git add archives/ archives-feed.json
+          git add archives/ archives-feed.json latest-predictions.json
           git commit -m "Archive published predictions [skip render]"
           git pull --rebase
           git push
