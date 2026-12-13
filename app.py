@@ -51,6 +51,8 @@ def available_archives():
 def poisson(x,k):return math.exp(-x)*x**k/math.factorial(k)
 def model(h,a):
     cells=[(i,j,poisson(h,i)*poisson(a,j)) for i in range(16) for j in range(16)]
+    total=sum(p for _,_,p in cells)
+    cells=[(i,j,p/total) for i,j,p in cells]
     return {'1X2':[(n,sum(p for i,j,p in cells if f(i,j))) for n,f in [('1',lambda i,j:i>j),('X',lambda i,j:i==j),('2',lambda i,j:i<j)]],'Buts / BTTS':[(n,sum(p for i,j,p in cells if f(i,j))) for n,f in [('Plus 2.5',lambda i,j:i+j>=3),('Moins 2.5',lambda i,j:i+j<=2),('BTTS Oui',lambda i,j:i>0 and j>0),('BTTS Non',lambda i,j:i==0 or j==0)]],'Double chance':[(n,sum(p for i,j,p in cells if f(i,j))) for n,f in [('1X',lambda i,j:i>=j),('X2',lambda i,j:i<=j),('12',lambda i,j:i!=j)]],'Scores exacts':[(f'{i}-{j}',p) for i,j,p in sorted(cells,key=lambda x:-x[2])[:3]]}
 @lru_cache(maxsize=2)
 def data(hour):
@@ -81,6 +83,18 @@ def data(hour):
         weights=list(range(1,len(rows)+1))
         overall=[(sum(w*r[k] for w,r in zip(weights,rows))+3*1.35)/(sum(weights)+3) for k in (0,1)]
         return [(sum(r[k] for r in scores)+4*overall[k])/(len(scores)+4) for k in (0,1)]
+    def expected(m,before):
+        home=m['homeTeam']['id'];away=m['awayTeam']['id']
+        comp=m.get('competition',{}).get('id')
+        league=[z for z in done if z['utcDate']<before and z.get('competition',{}).get('id')==comp and z['score']['fullTime']['home'] is not None and z['score']['fullTime']['away'] is not None]
+        baseh=(sum(z['score']['fullTime']['home'] for z in league)+20*1.5)/(len(league)+20)
+        basea=(sum(z['score']['fullTime']['away'] for z in league)+20*1.2)/(len(league)+20)
+        hf,hc=rates(home,before,True);af,ac=rates(away,before,False)
+        # Blend attack and opposing defence, with league-specific home advantage.
+        x=math.sqrt(max(.05,hf*ac))*baseh/((baseh+basea)/2)
+        y=math.sqrt(max(.05,af*hc))*basea/((baseh+basea)/2)
+        # Shrink extreme estimates towards competition averages.
+        return max(.15,min(4.5,.8*x+.2*baseh)),max(.15,min(4.5,.8*y+.2*basea))
     upcoming=[]
     simulated=[]
     now=datetime.datetime.now(datetime.timezone.utc)
@@ -92,10 +106,7 @@ def data(hour):
         cutoff=(datetime.datetime.fromisoformat(m['utcDate'].replace('Z','+00:00'))-datetime.timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M:%SZ') if historical else now.strftime('%Y-%m-%dT%H:%M:%SZ')
         h=form(m['homeTeam']['id'],cutoff);a=form(m['awayTeam']['id'],cutoff)
         if len(h)<5 or len(a)<5:continue
-        hf,hc=rates(m['homeTeam']['id'],cutoff,True)
-        af,ac=rates(m['awayTeam']['id'],cutoff,False)
-        x=max(.15,min(4.5,(hf+ac)/2))
-        y=max(.15,min(4.5,(af+hc)/2))
+        x,y=expected(m,cutoff)
         if historical:
             score=m['score']['fullTime'];i,j=score['home'],score['away']
             if i is None or j is None:continue
@@ -103,14 +114,14 @@ def data(hour):
                 for n,p in (picks[:1] if market=='Scores exacts' else picks):
                     if market=='Scores exacts' or p>=.7:simulated.append(dict(date=m['utcDate'],market=market,won=won(n,i,j),prob=p))
             continue
-        upcoming.append(dict(name=m['homeTeam']['name']+' – '+m['awayTeam']['name'],date=m['utcDate'],crests=[m['homeTeam'].get('crest'),m['awayTeam'].get('crest')],form=[h,a],pred=model(x,y)))
+        upcoming.append(dict(name=m['homeTeam']['name']+' – '+m['awayTeam']['name'],date=m['utcDate'],crests=[m['homeTeam'].get('crest'),m['awayTeam'].get('crest')],form=[h,a],pred=model(x,y),model_version='league-shrinkage-v2',expected_goals=[x,y]))
     performance={}
     for days in (7,30):
         groups={}
         for row in simulated:
             if row['date'][:10]<str(today-datetime.timedelta(days=days)):continue
-            g=groups.setdefault(row['market'],dict(total=0,wins=0))
-            g['total']+=1;g['wins']+=int(row['won'])
+            g=groups.setdefault(row['market'],dict(total=0,wins=0,brier_sum=0.0,prob_sum=0.0))
+            g['total']+=1;g['wins']+=int(row['won']);g['brier_sum']+=(row['prob']-int(row['won']))**2;g['prob_sum']+=row['prob']
         performance[str(days)]=groups
     actual={}
     results={(m['homeTeam']['name']+' – '+m['awayTeam']['name'],m['utcDate']):m['score']['fullTime'] for m in done}
@@ -132,11 +143,11 @@ def data(hour):
                         seen.add(key)
                         success=won(n,score['home'],score['away']) if finished else None
                         history.append(dict(name=m['name'],date=m['date'],recorded_at=archive['recorded_at'],market=market,pick=n,prob=p,score=score if finished else None,won=success))
-                        if finished:evaluated.append((kickoff,market,success))
+                        if finished:evaluated.append((kickoff,market,success,p))
         except (ValueError,KeyError,TypeError,OSError):continue
     for days in (7,30):
         groups={}
-        for kickoff,market,success in evaluated:
+        for kickoff,market,success,p in evaluated:
             if kickoff<now-datetime.timedelta(days=days):continue
             g=groups.setdefault(market,dict(total=0,wins=0));g['total']+=1;g['wins']+=int(success)
         actual[str(days)]=groups
